@@ -15,8 +15,8 @@ const DEFAULT_REPOINFO = {
     repo: "SRB2web",
     branch: "master"
 };
-const DEFAULT_REPO_ASSET_PATH = "game-assets/";
-const DEFAULT_REPO_BIN_PATH = "build-wasm-node/bin/";
+const DEFAULT_REPO_ASSET_PATH = "web-assets/";
+const DEFAULT_REPO_BIN_PATH = "web-emscripten-wasm-node/bin/";
 const BUILD_FILES = [ "srb2.js", "srb2.wasm" ];
 
 function getRepoFileURL({user,repo,branch},filePath) {
