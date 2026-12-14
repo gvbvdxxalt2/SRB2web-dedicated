@@ -1,7 +1,9 @@
 var { getWebsocketURL, PLACEHOLDER_IP } = require("./util.js");
 var ErrorCodes = require("./errors.js");
 var attachSRB2 = require("../attach.js");
-var SimplePeer = require("simple-peer");
+var SimplePeer = require("./simple-peer.js");
+var PEERCONFIG = require("./rtc-peerconfig.js");
+var {encodeBatch,decodeBatch} = require("./batch-encoder.js");
 
 class ListenChannel {
   constructor(parent, id, ip, rtcConfig, wsId) {
@@ -14,11 +16,101 @@ class ListenChannel {
     this.isOpen = false;
     this.socketOpen = true;
     this.peer = null;
+    this.firstNetGet = false;
     this.removeWsConnection = () => {}; //Added in by listen.js
+    
+    this.messageBatch = [];
+    this.messageBatchIncoming = [];
+    this.messagesBatched = 0;
 
     this.init();
 
+    //this.debugLogic();
+
     console.log(`[Relay ListenChannel]: Handling connection IP: ${ip} ID: ${id} Websocket ID: ${wsId}`);
+  }
+
+  debugLogic() {
+    let lastBytesSent = 0;
+    let lastTimestamp = performance.now();
+
+    function monitorPeerNetwork(peer) {
+      peer.getStats((err, reports) => {
+        if (err || !reports) return;
+
+        let currentBytesSent = 0;
+        let currentRTT = 0;
+
+        reports.forEach(report => {
+          // Data channel stats hold cumulative bytes sent
+          if (report.type === 'data-channel' && report.bytesSent !== undefined) {
+            currentBytesSent += report.bytesSent;
+          }
+          
+          // Transport or candidate-pair stats hold round-trip time (RTT)
+          if ((report.type === 'transport' || report.type === 'candidate-pair') && 
+              report.currentRoundTripTime !== undefined) {
+            currentRTT = report.currentRoundTripTime; // in seconds
+          }
+        });
+
+        const now = performance.now();
+        const timeElapsed = (now - lastTimestamp) / 1000; // seconds
+
+        if (timeElapsed > 0 && lastBytesSent > 0) {
+          const byteDelta = currentBytesSent - lastBytesSent;
+          const kbps = ((byteDelta * 8) / 1000) / timeElapsed;
+
+          console.log(`[WebRTC Stats] Send Rate: ${kbps.toFixed(1)} kbps | RTT: ${(currentRTT * 1000).toFixed(1)} ms`);
+        }
+
+        lastBytesSent = currentBytesSent;
+        lastTimestamp = now;
+      });
+    }
+
+    // Run every 1 second
+    setInterval(() => monitorPeerNetwork(this.peer), 1000);
+  }
+
+  netGetHandle() {
+    if (this.messageBatchIncoming.length > 0) {
+      for (var message of this.messageBatchIncoming) {
+        this.handleData(message);
+      }
+      this.messageBatchIncoming = [];
+    }
+
+    if (this.firstNetGet) {
+      return;
+    }
+
+    this.firstNetGet = true;
+    queueMicrotask(() => {
+      this.firstNetGet = false;
+
+      if (this.isOpen) {
+        var messages = this.messageBatch;
+        if (messages.length == 0) {
+          messages.length = 0;
+          return;
+        }
+        this.messageBatch = [];
+
+        this.messagesBatched = messages.length;
+
+        var encodedBatch = encodeBatch(messages);
+        this.sendToRTC(encodedBatch);
+      }
+    });
+  }
+
+  handleBatchedData(encodedBatch) {
+    var messages = decodeBatch(encodedBatch);
+
+    for (var message of messages) {
+      this.messageBatchIncoming.push(message);
+    }
   }
 
   wsclosed() {
@@ -76,11 +168,7 @@ class ListenChannel {
       initiator: true,
       trickle: true,
       config: this.parent.rtcConfig,
-      channelConfig: {
-        ordered: false,          // Do NOT wait for missing packets
-        maxRetransmits: 0,       // Do NOT try to resend lost packets
-        priority: 'high'         // Hints to the browser to prioritize this traffic
-      }
+      ...PEERCONFIG,
     });
 
     this.peer.on("error", (err) => {});
@@ -106,10 +194,14 @@ class ListenChannel {
     });
 
     this.peer.on("data", (data) => {
-      if (_this.ondata) { //this is added by listen.js
-        _this.ondata(data);
-      }
+      _this.handleBatchedData(data);
     });
+  }
+
+  handleData(data) {
+    if (this.ondata) {
+      this.ondata(data);
+    }
   }
 
   handleClose() {
@@ -143,6 +235,13 @@ class ListenChannel {
   }
 
   send(data) { //recieving message from srb2.
+    if (this.isOpen && this.peer) {
+      this.messageBatch.push(data);
+      return;
+    }
+  }
+
+  sendToRTC(data) {
     if (this.isOpen && this.peer) {
       try {
         this.peer.send(data);
