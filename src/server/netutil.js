@@ -49,6 +49,8 @@ global.location = {
 var wrtc = require("@roamhq/wrtc");
 Object.assign(global, wrtc);
 
+global.wrtc = wrtc;
+
 global.document = {
   addEventListener: () => {},
 };
