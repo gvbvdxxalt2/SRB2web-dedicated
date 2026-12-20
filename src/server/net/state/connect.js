@@ -134,6 +134,7 @@ class ConnectState {
       initiator: false,
       trickle: true,
       config: this.rtcConfig,
+      wrtc: window.wrtc, //if available via dedicated server mode
       ...PEERCONFIG,
     });
     this.peer.on("error", () => {});
