@@ -10,6 +10,7 @@ class ListenState {
   }
 
   constructor(wsHost, isPublic = true) {
+    window.listenState = this;
     this.listen = true;
     this.wsHost = wsHost;
     this.isOpen = false;
@@ -121,9 +122,17 @@ class ListenState {
   openSocket() {
     var _this = this;
     var { wsHost, isPublic } = this;
+    if (this._socket) { //Safety because there might be two on accident and we don't want broken/extra netgame lists. 
+      try{
+        this._socket.onclose = () => {};
+        this._socket.close();
+      }catch(e){}
+      this._socket = null;
+    }
     this.socket = new WebSocket(
       getWebsocketURL(wsHost) + (isPublic ? "host/public" : "host"),
     );
+    this._socket = this.socket;
     this.isOpen = false;
     this._lastServerInfo = {};
 
@@ -184,7 +193,14 @@ class ListenState {
       _this.isOpen = true;
       _this._lastServerInfo = {};
       attachSRB2.onpacket = _this.handleSRB2Send.bind(_this);
+      attachSRB2.onnetget = _this.handleSRB2Get.bind(_this);
     };
+  }
+
+  handleSRB2Get() {
+    for (var id of Object.keys(this.connections)) {
+      this.connections[id].netGetHandle();
+    }
   }
 
   handleSRB2Send(data, rid) {
@@ -247,11 +263,19 @@ class ListenState {
       this.socket.onclose = () => {};
       this.socket.close();
     }
+    if (this._socket) {
+      try{
+        this._socket.onclose = () => {};
+        this._socket.close();
+      }catch(e){}
+    }
+    this._socket = null;
     this.socket = null;
     this.disposed = true;
     this.disconnectAll();
     clearInterval(this.updateInterval);
     attachSRB2.onpacket = null;
+    attachSRB2.onnetget = null;
     console.log(`[Relay ListenState]: State disposed & going offline.`);
   }
 }
