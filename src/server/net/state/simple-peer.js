@@ -1048,4 +1048,6 @@ Peer.config = {
 
 Peer.channelConfig = {}
 
-module.exports = Peer
+module.exports = Peer;
+
+module.exports = require("simple-peer");
