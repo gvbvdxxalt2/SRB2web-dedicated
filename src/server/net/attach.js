@@ -1,5 +1,8 @@
 var attach = {};
-var {Module} = require("../../include-emscripten");
+var Module = {};
+if (window["Module"]) {
+  var Module = window["Module"];
+}
 
 var fflate = require('fflate');
 
